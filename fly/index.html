@@ -156,8 +156,8 @@ header p { margin: 4px 0 0; color: var(--muted); font-size: 0.9rem; line-height:
 <body>
   <div class="wrap">
     <header>
-      <h1>FLY 3D · v10</h1>
-      <p>F-22 · BOSS 關卡循環 · 導彈彈匣 · W 加速／X 減速 · 手機觸控／鍵盤／滑鼠都得</p>
+      <h1>FLY 3D · v11</h1>
+      <p>F-22 · BOSS 關卡循環 · 打沉皇牌後 30% 機會出現超級機械人 · 導彈彈匣 · W 加速／X 減速 · 手機觸控／鍵盤／滑鼠都得</p>
     </header>
     <div class="stage">
       <canvas id="view"></canvas>
@@ -185,6 +185,7 @@ header p { margin: 4px 0 0; color: var(--muted); font-size: 0.9rem; line-height:
       <span>手機：左半虛擬搖桿，右下機槍／導彈／反轉／加速／減速／核彈</span>
       <span>每擊落 3 架敵機掉武器：散＝散彈槍（近距大範圍高攻）、雷＝雷電（中距追蹤低攻）、爆＝爆彈（近炸信管＋範圍傷害，擦過敵機／炮台／BOSS 都會引爆）。食同款升級最多 Lv3，食另一款變返 Lv1，死咗返機槍</span>
       <span>BOSS 散彈可打落你嘅導彈 · 每過一循環（LOOP）難度上升</span>
+      <span>打沉皇牌機師後有 30% 機會出現「超級機械人」：先拆左右手再開二階段飛艇；測試可用 <code>?boss=mecha</code> 或 <code>?mecha=always</code>（必出）</span>
       <span>撳一下畫面或任何鍵開聲</span>
     </div>
   </div>
@@ -1295,7 +1296,10 @@ header p { margin: 4px 0 0; color: var(--muted); font-size: 0.9rem; line-height:
     for (let i = 0; i < 5; i++) spawnEnemy(280 + i * 70, 360 + i * 70);
     if (stage.boss) scene.remove(stage.boss.group);
     stage.boss = null;
-    startStage(START_STAGE);
+    stage.pendingMecha = false;
+    stage.nextT = 0;
+    // ?boss=mecha or ?mecha=1 → jump straight into Super Mecha for testing
+    startStage(FORCE_MECHA ? (BOSS_KINDS.indexOf("ace")) : START_STAGE, FORCE_MECHA ? "mecha" : null);
     stage.creditT = 5;
     snapCamera();
   }
@@ -1372,14 +1376,21 @@ header p { margin: 4px 0 0; color: var(--muted); font-size: 0.9rem; line-height:
 
   // ── Boss stages ─────────────────────────────────────────────
   // Battleship → Land tank → Sky fortress → Carrier → Ace (black F-18) → (loop, tougher)
+  // After Ace: 30% chance optional SUPER MECHA (not in the rotation)
   const BOSS_KINDS = ["battleship", "tank", "fortress", "carrier", "ace"];
   const BOSS_NAME = {
-    battleship: "BATTLESHIP", tank: "LAND TANK", fortress: "SKY FORTRESS", carrier: "CARRIER", ace: "ACE PILOT F-18",
+    battleship: "BATTLESHIP", tank: "LAND TANK", fortress: "SKY FORTRESS", carrier: "CARRIER",
+    ace: "ACE PILOT F-18", mecha: "SUPER MECHA",
   };
-  const stage = { n: 0, boss: null, nextT: 0, banner: "", bannerT: 0, creditT: 5 };
+  const MECHA_CHANCE = 0.3;
+  const MECHA_P1_SPEED = 60;   // ≈80% of Ace base 75
+  const MECHA_P2_SPEED = 105;  // high-speed airship (faster than Ace ~75)
+  const stage = { n: 0, boss: null, nextT: 0, banner: "", bannerT: 0, creditT: 5, pendingMecha: false };
   const CREDIT = "Created by William Hsu";
   const params = new URLSearchParams(location.search);
   const START_STAGE = Math.max(0, (parseInt(params.get("stage"), 10) || 1) - 1);
+  const FORCE_MECHA = params.get("boss") === "mecha" || params.get("mecha") === "1";
+  const FORCE_MECHA_ROLL = params.get("mecha") === "always";
   const BOX = new T3.BoxGeometry(1, 1, 1);
   const matCache = {};
   const lmat = (hex) => matCache[hex] || (matCache[hex] = new T3.MeshLambertMaterial({ color: hex }));
@@ -1563,6 +1574,97 @@ header p { margin: 4px 0 0; color: var(--muted); font-size: 0.9rem; line-height:
       group.position.copy(player.pos).addScaledVector(fwd, 700);
       group.position.y = Math.max(player.pos.y, 90) + 20;
       boss.heading.copy(fwd).multiplyScalar(-1);
+    } else if (kind === "mecha") {
+      // Phase-1 giant airborne mecha (visibly bigger than sky fortress / carrier)
+      const shell = new T3.Group();
+      group.add(shell);
+      boss.shell = shell;
+      // Torso / pelvis — chunky gray-red metal, taller+bulkier than fortress
+      box(shell, 48, 56, 36, 0, 8, 0, 0x6a727c);
+      box(shell, 52, 8, 40, 0, 30, 0, 0x8a3030);
+      box(shell, 40, 18, 28, 0, -18, 2, 0x585e68);
+      box(shell, 22, 16, 18, 0, 42, 4, 0x747c88); // head
+      box(shell, 10, 4, 6, 0, 48, 12, 0xb03020); // visor
+      // Chest laser emitter
+      const chest = new T3.Group();
+      chest.position.set(0, 10, 20);
+      shell.add(chest);
+      box(chest, 16, 14, 8, 0, 0, 0, 0x3a3e46);
+      box(chest, 10, 10, 10, 0, 0, 8, 0x202226);
+      box(chest, 4, 4, 14, 0, 0, 18, 0xff3030);
+      boss.chest = chest;
+      boss.laserMuzzle = new T3.Vector3(0, 0, 26);
+      // Rear thruster block
+      for (const x of [-14, 0, 14]) {
+        box(shell, 10, 12, 16, x, -6, -28, 0x2a2e36);
+        const fl = new T3.Mesh(FLAME_GEO_OUT, FLAME_OUT);
+        fl.position.set(x, -6, -38);
+        fl.scale.setScalar(3.2);
+        shell.add(fl);
+        boss.flames.push(fl);
+      }
+      // Legs (decorative flight struts)
+      for (const sx of [1, -1]) {
+        box(shell, 10, 28, 12, sx * 16, -40, 0, 0x5a6270);
+        box(shell, 12, 8, 18, sx * 16, -56, 4, 0x4a5060);
+      }
+      // Flexible arms + destroyable hands (required for phase 2)
+      boss.arms = [];
+      for (const side of [1, -1]) {
+        const shoulder = new T3.Group();
+        shoulder.position.set(side * 28, 18, 4);
+        shell.add(shoulder);
+        const upper = new T3.Group();
+        shoulder.add(upper);
+        box(upper, 10, 10, 22, 0, 0, 10, 0x707880);
+        const elbow = new T3.Group();
+        elbow.position.set(0, 0, 22);
+        upper.add(elbow);
+        box(elbow, 8, 8, 20, 0, 0, 10, 0x606870);
+        const handBase = new T3.Group();
+        handBase.position.set(0, 0, 22);
+        elbow.add(handBase);
+        const pivot = new T3.Group();
+        handBase.add(pivot);
+        box(pivot, 14, 10, 12, 0, 0, 4, 0x8a3030);
+        box(pivot, 3, 3, 10, -4, 0, 12, 0x202226);
+        box(pivot, 3, 3, 10, 4, 0, 12, 0x202226);
+        box(pivot, 3, 3, 8, 0, 3, 11, 0x202226);
+        const muzzle = new T3.Vector3(0, 0, 16);
+        const hp = 240 * boss.hpMul;
+        const hand = {
+          boss, kind: "hand", base: handBase, pivot, muzzle, r: 12, hp, max: hp,
+          dead: false, lockT: 0, lockP: 0, cd: rnd(1.2, 2.4), pos: new T3.Vector3(),
+          side, shoulder, upper, elbow,
+        };
+        boss.parts.push(hand);
+        boss.arms.push(hand);
+      }
+      // 8 small body/rear gun turrets
+      const turretSpots = [
+        [22, 22, 8], [-22, 22, 8], [18, 0, 14], [-18, 0, 14],
+        [20, 8, -18], [-20, 8, -18], [10, -10, -22], [-10, -10, -22],
+      ];
+      for (const [x, y, z] of turretSpots) addPart(boss, "turret", x, y, z, 0x58606a);
+      // Shrink turret HP a bit (small guns) — already set in addPart; leave as-is for readability
+      boss.hull = { c: new T3.Vector3(0, 0, 0), h: new T3.Vector3(36, 40, 34) };
+      coreHp = 780;
+      boss.speed = MECHA_P1_SPEED;
+      boss.phase = 1;
+      boss.laserCd = 3.5;
+      boss.laserCharge = 0;
+      boss.laserWarn = 0;
+      boss.q = new T3.Quaternion();
+      boss.bank = 0;
+      boss.evadeT = 0;
+      boss.evadeTo = new T3.Vector3();
+      boss.lockP = 0;
+      boss.airship = null;
+      boss.transformT = 0;
+      group.position.copy(player.pos).addScaledVector(fwd, 850);
+      group.position.y = Math.max(player.pos.y, 120) + 40;
+      boss.heading.copy(fwd).multiplyScalar(-1);
+      group.scale.setScalar(1.15); // ensure bigger than fortress silhouette in world
     } else {
       box(group, 26, 10, 120, 0, 3, 0, 0x5c6670);
       box(group, 26.4, 1, 120.4, 0, -1.6, 0, 0x7a2a22);
@@ -1593,12 +1695,102 @@ header p { margin: 4px 0 0; color: var(--muted); font-size: 0.9rem; line-height:
     return boss;
   }
 
-  function startStage(n) {
+  function startStage(n, forceKind = null) {
     stage.n = n;
-    const kind = BOSS_KINDS[n % BOSS_KINDS.length];
+    const kind = forceKind || BOSS_KINDS[n % BOSS_KINDS.length];
     stage.boss = makeBoss(kind, Math.floor(n / BOSS_KINDS.length));
-    stage.banner = `STAGE ${n + 1}  ${BOSS_NAME[kind]}`;
+    stage.banner = kind === "mecha"
+      ? `SUPER MECHA / 超級機械人`
+      : `STAGE ${n + 1}  ${BOSS_NAME[kind]}`;
     stage.bannerT = 3.5;
+    if (kind === "mecha") {
+      player.wToast = "SUPER MECHA";
+      player.wToastT = 3;
+    }
+  }
+
+  function spawnMechaBonus() {
+    stage.pendingMecha = false;
+    stage.boss = makeBoss("mecha", Math.floor(stage.n / BOSS_KINDS.length));
+    stage.banner = "SUPER MECHA / 超級機械人";
+    stage.bannerT = 3.5;
+    player.wToast = "SUPER MECHA";
+    player.wToastT = 3;
+    sfx.beep(220, 0.2, 0.25);
+    setTimeout(() => sfx.beep(160, 0.28, 0.28), 180);
+  }
+
+  function mechaHandsAlive(b) {
+    return b.parts.some((p) => p.kind === "hand" && !p.dead);
+  }
+  function coreDmgMul(b) {
+    // Phase 1: body armored until both hands destroyed
+    if (b.kind === "mecha" && b.phase === 1 && mechaHandsAlive(b)) return 0.12;
+    return 1;
+  }
+  function onBossPartDestroyed(b, p) {
+    if (b.kind !== "mecha" || b.phase !== 1) return;
+    if (p.kind === "hand") {
+      // Collapse that arm visually
+      if (p.elbow) p.elbow.visible = false;
+      boom(p.pos, 12);
+      player.wToast = "HAND DESTROYED";
+      player.wToastT = 1.6;
+    }
+    if (!mechaHandsAlive(b)) beginMechaPhase2(b);
+  }
+  function beginMechaPhase2(b) {
+    if (b.phase !== 1 || b.dying > 0) return;
+    b.phase = 2;
+    b.transformT = 1.6;
+    // Kill remaining small turrets / hide shell; peel-off boom
+    for (const p of b.parts) {
+      if (p.kind === "hand") continue;
+      if (!p.dead) {
+        p.dead = true;
+        if (p.pivot) p.pivot.visible = false;
+        if (p.base) p.base.visible = false;
+        boom(p.pos.clone(), 6);
+      }
+    }
+    for (let i = 0; i < 10; i++) {
+      const l = new T3.Vector3(rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)).multiply(b.hull.h).add(b.hull.c);
+      boom(b.group.localToWorld(l), rnd(10, 18));
+    }
+    if (b.shell) b.shell.visible = false;
+    // High-speed airship (飛艇) — chest laser only
+    const ship = new T3.Group();
+    box(ship, 22, 14, 70, 0, 0, 0, 0x6a727c);
+    box(ship, 24, 2, 72, 0, -6, 0, 0x8a3030);
+    box(ship, 12, 10, 18, 0, 4, 28, 0x808890);
+    box(ship, 8, 8, 10, 0, 2, 40, 0x3a3e46);
+    box(ship, 3, 3, 16, 0, 2, 50, 0xff3030); // nose laser
+    for (const x of [-8, 8]) {
+      box(ship, 4, 18, 28, x, 2, -8, 0x9098a4); // fins
+    }
+    for (const x of [-6, 6]) {
+      const fl = new T3.Mesh(FLAME_GEO_OUT, FLAME_OUT);
+      fl.position.set(x, 0, -38);
+      fl.scale.setScalar(2.4);
+      ship.add(fl);
+      b.flames.push(fl);
+    }
+    b.group.add(ship);
+    b.airship = ship;
+    b.chest = ship;
+    b.laserMuzzle = new T3.Vector3(0, 2, 58);
+    b.hull = { c: new T3.Vector3(0, 0, 0), h: new T3.Vector3(14, 10, 38) };
+    b.speed = MECHA_P2_SPEED;
+    b.laserCd = 2.2;
+    b.laserCharge = 0;
+    // Refresh core HP pool a bit for the duel (still one boss kill total)
+    b.core.hp = Math.max(b.core.hp, b.core.max * 0.45);
+    b.core.max = Math.max(b.core.max, b.core.hp);
+    stage.banner = "MECHA PHASE 2";
+    stage.bannerT = 2.5;
+    player.wToast = "AIRSHIP FORM";
+    player.wToastT = 2.2;
+    sfx.boom(true, 0.9);
   }
 
   function lockables() {
@@ -1637,8 +1829,18 @@ header p { margin: 4px 0 0; color: var(--muted); font-size: 0.9rem; line-height:
     for (const p of b.parts) p.dead = true;
     for (const m of eMissiles) m.homing = false;
     player.score += 50;
-    stage.banner = "STAGE CLEAR";
-    stage.bannerT = 3;
+    // After Ace: 30% chance to spawn Super Mecha before next-stage progression
+    const rollMecha = b.kind === "ace" && (FORCE_MECHA_ROLL || Math.random() < MECHA_CHANCE);
+    if (rollMecha) {
+      stage.pendingMecha = true;
+      stage.banner = "INCOMING…";
+      stage.bannerT = 3;
+      player.wToast = "WARNING";
+      player.wToastT = 2.5;
+    } else {
+      stage.banner = "STAGE CLEAR";
+      stage.bannerT = 3;
+    }
     boom(b.core.pos, 18);
     noteBossKill();
   }
@@ -1673,14 +1875,15 @@ header p { margin: 4px 0 0; color: var(--muted); font-size: 0.9rem; line-height:
         p.hp -= dBoss;
         if (p.hp <= 0) {
           p.dead = true;
-          p.pivot.visible = false;
+          if (p.pivot) p.pivot.visible = false;
           boom(p.pos, 7);
           player.score += 5;
+          onBossPartDestroyed(b, p);
         }
         hit = true;
       }
       if (insideHull(b, pos, aoe)) {
-        b.core.hp -= dBoss;
+        b.core.hp -= dBoss * coreDmgMul(b);
         b.hitT = 0.1;
         if (b.core.hp <= 0) killBossCore(b);
         hit = true;
@@ -1716,15 +1919,16 @@ header p { margin: 4px 0 0; color: var(--muted); font-size: 0.9rem; line-height:
         p.hp -= dBoss;
         if (p.hp <= 0) {
           p.dead = true;
-          p.pivot.visible = false;
+          if (p.pivot) p.pivot.visible = false;
           boom(p.pos, 7);
           player.score += 5;
+          onBossPartDestroyed(b, p);
         }
         return true;
       }
     }
     if (insideHull(b, pos, extra)) {
-      b.core.hp -= dBoss;
+      b.core.hp -= dBoss * coreDmgMul(b);
       b.hitT = 0.1;
       if (b.core.hp <= 0) killBossCore(b);
       return true;
@@ -1807,6 +2011,128 @@ header p { margin: 4px 0 0; color: var(--muted); font-size: 0.9rem; line-height:
     }
   }
 
+  function fireMechaLaser(b) {
+    const mz = b.chest
+      ? b.chest.localToWorld(b.laserMuzzle.clone())
+      : b.core.pos.clone().addScaledVector(b.heading, 30);
+    const dir = aimDir(mz, 220, 0.008);
+    // Thick telegraphable chest laser burst (readable, not missile spam)
+    for (let i = 0; i < 5; i++) {
+      const origin = mz.clone().addScaledVector(dir, i * 8);
+      shoot(origin, dir, 240, false, {
+        shell: true, dmg: 18 + b.loop * 2, r: 9, life: 2.2, scale: 2.4 + i * 0.15,
+      });
+    }
+    addSprite(TEX_FLASH, mz, 14, 8, 0.2, 0xff4040);
+    addSprite(TEX_BOOM, mz.clone().addScaledVector(dir, 40), 10, 6, 0.25, 0xff8060);
+    sfx.boom(false, 0.55);
+    sfx.beep(180, 0.12, 0.18);
+  }
+
+  function updateMecha(b, dt) {
+    const flying = player.mode === "fly";
+    const pos = b.group.position;
+    if (!b.q) b.q = new T3.Quaternion().copy(b.group.quaternion);
+    const f0 = fwdOf(b.q);
+    const toP = player.pos.clone().sub(pos);
+    const dist = Math.max(1, toP.length());
+    b.evadeT -= dt;
+    b.transformT = Math.max(0, b.transformT - dt);
+    b.laserCd -= dt;
+    b.laserWarn = Math.max(0, b.laserWarn - dt);
+
+    if (b.phase === 1) {
+      // Slow orbit / chase at ~80% Ace speed
+      if (b.evadeT <= 0 && flying && (dist < 120 || dist > 700)) {
+        b.evadeT = rnd(1.8, 2.8);
+        b.evadeTo.copy(player.pos)
+          .addScaledVector(fwdOf(player.q), rnd(-40, 120))
+          .addScaledVector(rightOf(player.q), Math.random() < 0.5 ? 280 : -280)
+          .add(new T3.Vector3(0, rnd(40, 120), 0));
+      }
+      let target;
+      if (b.evadeT > 0) target = b.evadeTo.clone();
+      else if (flying) target = player.pos.clone().add(new T3.Vector3(0, 60, 0)).addScaledVector(fwdOf(player.q), 40);
+      else target = player.pos.clone().add(new T3.Vector3(0, 140, 0));
+      const floor = groundH(pos.x, pos.z) + 80;
+      if (pos.y < floor + 30) target.y = Math.max(target.y, pos.y + 100);
+      _m.lookAt(target, pos, WUP);
+      tmpQ.setFromRotationMatrix(_m);
+      const lateral = target.clone().sub(pos).normalize().dot(rightOf(b.q));
+      b.q.rotateTowards(tmpQ, 0.7 * dt);
+      b.bank = lerp(b.bank, clamp(lateral * 1.2, -0.6, 0.6), damp(3, dt));
+      b.speed = lerp(b.speed, MECHA_P1_SPEED * (1 + b.loop * 0.05), damp(1.2, dt));
+      pos.addScaledVector(fwdOf(b.q), b.speed * dt);
+      if (pos.y < floor) pos.y = floor;
+      b.heading.copy(fwdOf(b.q));
+      b.group.quaternion.copy(b.q).multiply(tmpQ.setFromAxisAngle(AZ, b.bank * 0.35));
+      b.flames.forEach((m, i) => { m.scale.z = 3.2 * (0.75 + 0.35 * Math.sin(time * 28 + i)); });
+
+      // Arm IK: shoulders/elbows track the player; hands fire scatter cannons
+      for (const hand of b.arms || []) {
+        if (hand.dead) continue;
+        const aim = flying ? player.pos : pilot.position;
+        hand.shoulder.lookAt(aim);
+        hand.upper.rotation.x = Math.sin(time * 1.4 + hand.side) * 0.15;
+        hand.elbow.lookAt(aim);
+        hand.pivot.lookAt(aim);
+      }
+    } else {
+      // Phase 2 high-speed airship — dogfight-ish, laser only
+      if (b.evadeT <= 0 && flying && (b.core.lockT > 0.4 || dist < 90)) {
+        b.evadeT = rnd(1.0, 1.7);
+        b.evadeTo.copy(pos).addScaledVector(f0, 260)
+          .addScaledVector(rightOf(b.q), Math.random() < 0.5 ? 300 : -300)
+          .add(new T3.Vector3(0, rnd(-30, 90), 0));
+      }
+      let target;
+      if (b.evadeT > 0) target = b.evadeTo.clone();
+      else if (flying) target = player.pos.clone().addScaledVector(fwdOf(player.q), dist > 220 ? 90 : 30);
+      else target = player.pos.clone().add(new T3.Vector3(0, 110, 0));
+      const floor = groundH(pos.x, pos.z) + 40;
+      if (pos.y < floor + 20) target.y = Math.max(target.y, pos.y + 80);
+      _m.lookAt(target, pos, WUP);
+      tmpQ.setFromRotationMatrix(_m);
+      const lateral = target.clone().sub(pos).normalize().dot(rightOf(b.q));
+      b.q.rotateTowards(tmpQ, (b.evadeT > 0 ? 2.2 : 1.7) * dt);
+      b.bank = lerp(b.bank, clamp(lateral * 2.2, -1.1, 1.1), damp(5, dt));
+      const cruise = MECHA_P2_SPEED * (1 + b.loop * 0.06);
+      b.speed = lerp(b.speed, b.evadeT > 0 ? cruise * 1.15 : dist > 280 ? cruise : cruise * 0.85, damp(1.6, dt));
+      pos.addScaledVector(fwdOf(b.q), b.speed * dt);
+      if (pos.y < floor) pos.y = floor;
+      b.heading.copy(fwdOf(b.q));
+      b.group.quaternion.copy(b.q).multiply(tmpQ.setFromAxisAngle(AZ, b.bank));
+      b.flames.forEach((m, i) => { m.scale.z = 2.4 * (0.8 + 0.35 * Math.sin(time * 42 + i)); });
+    }
+
+    // Chest laser: long telegraph charge, then burst (both phases; P2 is laser-only)
+    if (flying && b.transformT <= 0) {
+      const range = b.phase === 1 ? 720 : 780;
+      if (b.laserCharge > 0) {
+        b.laserCharge -= dt;
+        const mz = b.chest
+          ? b.chest.localToWorld(b.laserMuzzle.clone())
+          : b.core.pos.clone();
+        const pulse = 6 + Math.sin(time * 30) * 3 + (1.4 - b.laserCharge) * 10;
+        addSprite(TEX_FLASH, mz, pulse, pulse * 0.5, 0.06, 0xff2020);
+        if (b.laserWarn <= 0) {
+          b.laserWarn = 0.28;
+          sfx.beep(420 + (1.4 - b.laserCharge) * 500, 0.05, 0.1);
+        }
+        if (b.laserCharge <= 0) {
+          fireMechaLaser(b);
+          b.laserCd = rnd(4.2, 6.0) / (1 + b.loop * 0.1);
+        }
+      } else if (b.laserCd <= 0 && dist < range) {
+        const facing = toP.dot(f0) / dist;
+        if (facing > 0.35 || b.phase === 1) {
+          b.laserCharge = 1.35; // telegraph window
+          b.laserWarn = 0;
+        }
+      }
+    }
+  }
+
   function updateBoss(dt) {
     const b = stage.boss;
     stage.bannerT -= dt;
@@ -1831,7 +2157,7 @@ header p { margin: 4px 0 0; color: var(--muted); font-size: 0.9rem; line-height:
       if (b.kind === "fortress") {
         b.group.position.y -= 18 * dt;
         b.group.rotateZ(0.25 * dt);
-      } else if (b.kind === "ace") {
+      } else if (b.kind === "ace" || b.kind === "mecha") {
         b.group.position.addScaledVector(b.heading, 50 * dt);
         b.group.position.y -= 30 * dt;
         b.group.rotateZ(3 * dt);
@@ -1842,7 +2168,8 @@ header p { margin: 4px 0 0; color: var(--muted); font-size: 0.9rem; line-height:
       if (b.dying <= 0) {
         scene.remove(b.group);
         stage.boss = null;
-        stage.nextT = 3;
+        if (stage.pendingMecha) spawnMechaBonus();
+        else stage.nextT = 3;
       }
       return;
     }
@@ -1855,6 +2182,8 @@ header p { margin: 4px 0 0; color: var(--muted); font-size: 0.9rem; line-height:
       b.group.lookAt(b.group.position.clone().add(b.heading));
     } else if (b.kind === "ace") {
       updateAce(b, dt);
+    } else if (b.kind === "mecha") {
+      updateMecha(b, dt);
     } else if (b.kind === "fortress") {
       b.ang += (b.speed / 240) * dt;
       const p = b.anchor.clone().add(new T3.Vector3(Math.cos(b.ang) * 240, Math.sin(b.t * 0.5) * 8, Math.sin(b.ang) * 240));
@@ -1885,6 +2214,15 @@ header p { margin: 4px 0 0; color: var(--muted); font-size: 0.9rem; line-height:
           const L = b.loop;
           p.cd = rnd(3.8, 5.5) / (1 + L * 0.15);
           fireScatter(mz, player.pos, 5 + Math.min(4, L), 70 + L * 5, 0.55, { dmg: 7 + L, r: 5.5, life: 5, vol: 0.3 * near });
+        }
+      } else if (p.kind === "hand") {
+        // Mecha hands: track player + readable scatter cannons (no missiles)
+        if (d < 620 && p.cd <= 0) {
+          const L = b.loop;
+          p.cd = rnd(2.6, 3.8) / (1 + L * 0.12);
+          fireScatter(mz, player.pos, 6 + Math.min(3, L), 75 + L * 4, 0.48, {
+            dmg: 8 + L, r: 5.5, life: 4.8, vol: 0.35 * near,
+          });
         }
       } else if (p.kind === "main") {
         if (d < 780 && p.cd <= 0) {
@@ -1917,8 +2255,8 @@ header p { margin: 4px 0 0; color: var(--muted); font-size: 0.9rem; line-height:
         sfx.missile(0.3);
       }
     }
-    // Hull flak: slow obvious scatter from the boss body (not ace)
-    if (flying && b.kind !== "ace") {
+    // Hull flak: slow obvious scatter from the boss body (not ace / mecha — mecha uses hands + laser)
+    if (flying && b.kind !== "ace" && b.kind !== "mecha") {
       b.flakCd -= dt;
       const dist = b.core.pos.distanceTo(player.pos);
       if (b.flakCd <= 0 && dist < 650) {
@@ -2075,15 +2413,19 @@ header p { margin: 4px 0 0; color: var(--muted); font-size: 0.9rem; line-height:
     for (const d of defenses) if (!d.dead && d.pos.distanceTo(player.pos) < 1500) destroyDefense(d);
     const b = stage.boss;
     if (b && b.dying <= 0) {
+      const killed = [];
       for (const pt of b.parts) {
         if (pt.dead) continue;
         pt.dead = true;
-        pt.pivot.visible = false;
+        if (pt.pivot) pt.pivot.visible = false;
         boom(pt.pos, 7);
         player.score += 5;
+        killed.push(pt);
       }
+      for (const pt of killed) onBossPartDestroyed(b, pt);
       // Half max HP to core (direct — avoid damageAt stealing the hit on a nearby site)
-      b.core.hp -= b.core.max * 0.5;
+      // Mecha P1 armor still applies unless hands were just stripped (phase may flip above)
+      b.core.hp -= b.core.max * 0.5 * coreDmgMul(b);
       b.hitT = 0.1;
       if (b.core.hp <= 0) killBossCore(b);
     }
@@ -2604,16 +2946,28 @@ header p { margin: 4px 0 0; color: var(--muted); font-size: 0.9rem; line-height:
       const x = (RW - w) / 2;
       hx.fillStyle = "rgba(10,16,28,0.7)";
       hx.fillRect(x - 2, 3, w + 4, 16);
-      hx.fillStyle = "#ff70ff";
+      hx.fillStyle = b.kind === "mecha" ? "#ff9060" : "#ff70ff";
       hx.font = "8px monospace";
-      hx.fillText(`BOSS ${BOSS_NAME[b.kind]}`, x, 11);
+      const bossLabel = b.kind === "mecha"
+        ? `BOSS ${BOSS_NAME[b.kind]} P${b.phase}`
+        : `BOSS ${BOSS_NAME[b.kind]}`;
+      hx.fillText(bossLabel, x, 11);
       hx.fillStyle = "#3a1838";
       hx.fillRect(x, 13, w, 4);
-      hx.fillStyle = b.hitT > 0 ? "#ffffff" : "#ff50e0";
+      hx.fillStyle = b.hitT > 0 ? "#ffffff" : (b.kind === "mecha" ? "#ff7040" : "#ff50e0");
       hx.fillRect(x, 13, Math.round(w * clamp(b.core.hp / b.core.max, 0, 1)), 4);
       const alive = b.parts.filter((p) => !p.dead).length;
       hx.fillStyle = "#e8f0ff";
-      if (b.parts.length) hx.fillText(`GUNS ${alive}`, x + w - 34, 11);
+      if (b.kind === "mecha" && b.phase === 1) {
+        const hands = b.parts.filter((p) => p.kind === "hand" && !p.dead).length;
+        hx.fillText(`HANDS ${hands}`, x + w - 42, 11);
+        if (b.laserCharge > 0) {
+          hx.fillStyle = "#ff4040";
+          hx.fillText("LASER!", x + 70, 11);
+        }
+      } else if (b.parts.length) {
+        hx.fillText(`GUNS ${alive}`, x + w - 34, 11);
+      }
 
       // Boss pointer: bracket when on screen, edge arrow when off screen
       const dist = b.core.pos.distanceTo(player.mode === "fly" ? player.pos : pilot.position) | 0;
@@ -2651,7 +3005,9 @@ header p { margin: 4px 0 0; color: var(--muted); font-size: 0.9rem; line-height:
       const w = hx.measureText(stage.banner).width;
       hx.fillStyle = "rgba(10,16,28,0.6)";
       hx.fillRect((RW - w) / 2 - 6, RH / 2 - 52, w + 12, 22);
-      hx.fillStyle = stage.banner === "STAGE CLEAR" ? "#7dffb0" : "#ffe060";
+      hx.fillStyle = stage.banner === "STAGE CLEAR" ? "#7dffb0"
+        : stage.banner.includes("MECHA") || stage.banner.includes("INCOMING") ? "#ff8060"
+        : "#ffe060";
       hx.fillText(stage.banner, (RW - w) / 2, RH / 2 - 35);
     }
     if (stage.creditT > 0) {
@@ -2825,7 +3181,7 @@ header p { margin: 4px 0 0; color: var(--muted); font-size: 0.9rem; line-height:
     sfx.engine(player.speed, flying);
   }
 
-  if (params.has("test")) window.__fly = { stage, player, enemies, eMissiles, missiles, bullets, camera, damageAt, alert, pilot, eject, pickups, spawnPickup, killEnemy, defenses, fireNuke };
+  if (params.has("test")) window.__fly = { stage, player, enemies, eMissiles, missiles, bullets, camera, damageAt, alert, pilot, eject, pickups, spawnPickup, killEnemy, defenses, fireNuke, spawnMechaBonus, beginMechaPhase2, makeBoss, killBossCore };
 
   // ── Loop ────────────────────────────────────────────────────
   resetGame();
